@@ -29,76 +29,68 @@ const verifyPaymentHash = (params, status) => {
   return crypto.createHash("sha512").update(hashString).digest("hex");
 };
 
-const getUserCart = async (customer_id) => {
-  try {
-    const userCart = await prisma.cart.findFirst({
-      where: {
-        customer_id,
-        status: "active",
+async function createUserOrder(db, {
+  payment_method, address_id, customer_id, cart_id, status,
+}) {
+  const [cart, address] = await Promise.all([
+    db.cart.findFirst({
+      where: { cart_id, customer_id, status: "active" },
+      include: { cart_items: { include: { product: true } } },
+    }),
+    db.customerAddress.findFirst({ where: { address_id, customer_id } }),
+  ]);
+
+  if (!cart?.cart_items.length) throw new BadRequestError("Cart is empty or unavailable");
+  if (!address) throw new BadRequestError("Delivery address is unavailable");
+
+  return db.order.create({
+    data: {
+      payment_method,
+      order_amount: calculateCartPrice(cart.cart_items).toFixed(2),
+      status,
+      customer_id,
+      address_id,
+      order_items: {
+        create: cart.cart_items.map((item) => ({
+          product_id: item.product_id,
+          quantity: item.quantity,
+          total_amount: item.total_amount,
+        })),
       },
+    },
+  });
+}
+
+async function clearCheckoutCart(db, cart_id, customer_id) {
+  await db.cartItem.deleteMany({ where: { cart_id, cart: { customer_id } } });
+  return db.cart.deleteMany({ where: { cart_id, customer_id } });
+}
+
+async function notifyOrderConfirmation(orderId, email, name) {
+  try {
+    const order = await prisma.order.findUnique({
+      where: { order_id: orderId },
       include: {
-        cart_items: {
-          include: {
-            product: true,
-          },
-        },
+        customer: true,
+        address: true,
+        order_items: { include: { product: true } },
       },
     });
-    return userCart || {};
-  } catch (error) {
-    console.error("Error while getting user cart", error);
-  }
-};
+    if (!order) return;
 
-/**
- * Creates an Order and its OrderItems inside the given transaction (or a new
- * one if none is provided).
- *
- * @param {string}  payment_method
- * @param {string}  address_id
- * @param {string}  customer_id
- * @param {string}  cart_id       - Used by callers to clear the cart in the same tx.
- * @param {object}  [tx]          - Optional Prisma transaction client. When provided,
- *                                  the writes join the caller's transaction so the entire
- *                                  order + cart-clear is one atomic operation.
- */
-const createUserOrder = async (
-  payment_method,
-  address_id,
-  customer_id,
-  cart_id,
-  tx
-) => {
-  const db = tx || prisma; // use the caller's transaction if provided
-  try {
-    const userCart = await getUserCart(customer_id);
-    const cartItems = userCart.cart_items;
-
-    const order = await db.order.create({
-      data: {
-        payment_method,
-        order_amount: calculateCartPrice(cartItems),
-        status: "pending",
-        customer: { connect: { customer_id } },
-        address: { connect: { address_id } },
-      },
+    await sendOrderConfirmationEmail({
+      toEmail: email || order.customer.email,
+      customerName: name || order.address.full_name || order.customer.username,
+      order,
+      orderItems: order.order_items,
+      address: order.address,
+      paymentMethod: order.payment_method,
+      orderUrl: `${process.env.CLIENT_URL || "https://wondrmart.vercel.app"}/user/${order.customer_id}/orders/${orderId}`,
     });
-
-    await db.orderItem.createMany({
-      data: cartItems.map((cartItem) => ({
-        order_id: order.order_id,
-        product_id: cartItem.product_id,
-        quantity: cartItem.quantity,
-        total_amount: cartItem.total_amount,
-      })),
-    });
-
-    return { order, userCart };
   } catch (error) {
-    console.error("Order creation failed:", error);
-    throw error;
+    console.error("Error sending order confirmation email:", error);
   }
-};
+}
 
 const cashTransaction = async (req, res, next) => {
   const { cart_id, address_id, payment_method } = req.body;
@@ -116,71 +108,16 @@ const cashTransaction = async (req, res, next) => {
     throw new BadRequestError("Invalid payment method");
   }
 
-  let orderId = null;
   try {
-    // Single atomic transaction covering order creation, order items,
-    // status update and cart clearing. This eliminates the double-order
-    // gap that existed when two separate transactions were used:
-    // if anything fails the entire operation is rolled back.
-    await prisma.$transaction(async (tx) => {
-      const { order, userCart } = await createUserOrder(
-        payment_method,
-        address_id,
-        customer_id,
-        cart_id,
-        tx // pass the outer transaction so all writes are atomic
-      );
-
-      orderId = order.order_id;
-      const cartItems = userCart.cart_items;
-
-      // Move order to processing and clear cart atomically
-      await tx.order.update({
-        data: { status: "processing" },
-        where: { order_id: orderId },
+    const orderId = await prisma.$transaction(async (tx) => {
+      const order = await createUserOrder(tx, {
+        payment_method, address_id, customer_id, cart_id, status: "processing",
       });
-
-      await tx.cartItem.deleteMany({
-        where: {
-          cart_item_id: { in: cartItems.map((item) => item.cart_item_id) },
-        },
-      });
-
-      await tx.cart.delete({ where: { cart_id } });
+      const removed = await clearCheckoutCart(tx, cart_id, customer_id);
+      if (removed.count !== 1) throw new BadRequestError("Cart is unavailable");
+      return order.order_id;
     });
-
-    console.log("order placed successfully");
-
-    // Send confirmation email asynchronously (outside the transaction).
-    // Email is a non-transactional side-effect; failures are logged but
-    // must not roll back the committed order.
-    (async () => {
-      try {
-        const orderDetails = await prisma.order.findUnique({
-          where: { order_id: orderId },
-          include: {
-            customer: true,
-            address: true,
-            order_items: { include: { product: true } },
-          },
-        });
-
-        if (orderDetails && orderDetails.customer?.email) {
-          await sendOrderConfirmationEmail({
-            toEmail: orderDetails.customer.email,
-            customerName:
-              orderDetails.address?.full_name || orderDetails.customer.username,
-            order: orderDetails,
-            orderItems: orderDetails.order_items,
-            address: orderDetails.address,
-            paymentMethod: "cash",
-            orderUrl: `${process.env.CLIENT_URL || "https://wondrmart.vercel.app"}/user/${orderDetails.customer_id}/orders/${orderId}`,
-          });
-        }
-      } catch (emailErr) {
-        console.error("Error sending order confirmation email (cash):", emailErr);
-      }
-    })();
+    void notifyOrderConfirmation(orderId);
 
     return res.status(StatusCodes.OK).json({
       message: "Order placed successfully",
@@ -216,19 +153,14 @@ const initiatePayment = async (req, res, next) => {
       throw new BadRequestError("Invalid payment method");
     }
 
-    const { order, userCart } = await createUserOrder(
-      payment_method,
-      address_id,
-      customer_id,
-      cart_id
-    );
-    const txnid = new Date().getTime(); // Unique transaction ID
-    const cartItems = userCart.cart_items;
-    const amount = calculateCartPrice(cartItems);
+    const order = await createUserOrder(prisma, {
+      payment_method, address_id, customer_id, cart_id, status: "pending",
+    });
+    const txnid = Date.now();
     const params = {
       key: MERCHANT_KEY,
       txnid: txnid,
-      amount: `${amount}` + ".00",
+      amount: order.order_amount.toFixed(2),
       productinfo: `${order.order_id},${cart_id}`,
       firstname: shipping_name,
       email: shipping_email,
@@ -268,87 +200,35 @@ const handlePaymentResponse = async (req, res) => {
     ]);
   }
 
-  if (status === "success") {
-    try {
-      // Await the transaction so errors are caught and don't silently redirect
-      await prisma.$transaction(async (transaction) => {
-        const order = await transaction.order.findUnique({
-          where: { order_id: orderId },
-        });
-        if (!order) {
-          throw new NotFoundError(`Order with id ${orderId} not found`);
-        }
-        await transaction.order.update({
-          data: { status: "processing" },
-          where: { order_id: orderId },
-        });
-        if (cartId) {
-          await transaction.cartItem.deleteMany({
-            where: { cart_id: cartId },
-          });
-          await transaction.cart.deleteMany({
-            where: { cart_id: cartId },
-          });
-        }
-      });
-
-      console.log("order placed successfully");
-
-      // Send confirmation email asynchronously (outside the transaction)
-      (async () => {
-        try {
-          const orderDetails = await prisma.order.findUnique({
-            where: { order_id: orderId },
-            include: {
-              customer: true,
-              address: true,
-              order_items: { include: { product: true } },
-            },
-          });
-
-          if (orderDetails) {
-            const recipientEmail = email || orderDetails.customer?.email;
-            const customerName =
-              firstname ||
-              orderDetails.address?.full_name ||
-              orderDetails.customer?.username;
-
-            if (recipientEmail) {
-              await sendOrderConfirmationEmail({
-                toEmail: recipientEmail,
-                customerName,
-                order: orderDetails,
-                orderItems: orderDetails.order_items,
-                address: orderDetails.address,
-                paymentMethod: "card",
-                orderUrl: `${process.env.CLIENT_URL || "https://wondrmart.vercel.app"}/user/${orderDetails.customer_id}/orders/${orderId}`,
-              });
-            }
-          }
-        } catch (emailErr) {
-          console.error("Error sending order confirmation email (card):", emailErr);
-        }
-      })();
-
-      res.redirect(`${process.env.CLIENT_URL}/order/${orderId}`);
-    } catch (error) {
-      console.error("Error while updating order status (payment success):", error);
-      res.redirect(`${process.env.CLIENT_URL}/order/${orderId}`);
-    }
-  } else {
-    // Payment failed — mark the order as cancelled so the verification route
-    // accurately displays the cancellation / refund state without deleting DB history.
-    try {
-      await prisma.order.update({
-        where: { order_id: orderId },
-        data: { status: "cancelled" },
-      });
-      res.redirect(`${process.env.CLIENT_URL}/order/${orderId}`);
-    } catch (error) {
-      console.error("Error while updating failed order status:", error);
-      res.redirect(`${process.env.CLIENT_URL}/order/${orderId}`);
-    }
+  if (!["success", "failure"].includes(status)) {
+    throw new BadRequestError("Unexpected payment status");
   }
+
+  const succeeded = status === "success";
+  const changed = await prisma.$transaction(async (tx) => {
+    const order = await tx.order.findUnique({ where: { order_id: orderId } });
+    if (!order) throw new NotFoundError("Order not found");
+    if (
+      order.payment_method !== "card" ||
+      !/^\d+(?:\.\d{1,2})?$/.test(amount) ||
+      !order.order_amount.equals(amount)
+    ) {
+      throw new BadRequestError("Payment does not match the order");
+    }
+
+    const result = await tx.order.updateMany({
+      where: { order_id: orderId, status: "pending" },
+      data: { status: succeeded ? "processing" : "cancelled" },
+    });
+    if (result.count && succeeded && cartId) {
+      await clearCheckoutCart(tx, cartId, order.customer_id);
+    }
+
+    return result.count === 1;
+  });
+
+  if (changed && succeeded) void notifyOrderConfirmation(orderId, email, firstname);
+  return res.redirect(`${process.env.CLIENT_URL}/order/${orderId}`);
 };
 
 const validateUserOrder = async (req, res, next) => {
