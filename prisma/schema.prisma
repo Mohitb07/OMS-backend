@@ -133,7 +133,32 @@ model Order {
   @@map("order")
 }
 
+model Category {
+  slug     String @id @db.VarChar(80)
+  name     String @unique @db.VarChar(100)
+  image_url String? @db.VarChar(2048)
+  products Product[]
+  brands   CategoryBrand[]
+  @@map("category")
+}
+
+model CategoryBrand {
+  id           String @id @default(cuid())
+  categorySlug String @db.VarChar(80)
+  name         String @db.VarChar(100)
+  category     Category @relation(fields: [categorySlug], references: [slug], onDelete: Restrict, onUpdate: Restrict)
+  products     Product[]
+  @@unique([categorySlug, name])
+  @@unique([categorySlug, id])
+  @@map("categorybrand")
+}
+
 model Product {
+  categorySlug String? @db.VarChar(80)
+  brandId      String?
+  category     Category? @relation(fields: [categorySlug], references: [slug], onDelete: Restrict, onUpdate: Restrict)
+  brand        CategoryBrand? @relation(fields: [categorySlug, brandId], references: [categorySlug, id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([categorySlug, brandId])
   product_id  String      @id @default(cuid())
   name        String      @db.VarChar(255)
   description String      @db.VarChar(10000)

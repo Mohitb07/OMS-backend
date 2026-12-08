@@ -14,6 +14,8 @@ const { processSearchQuery } = require("../services/aisearch");
 const { Prisma } = require("@prisma/client");
 const { getProductQuery } = require("../services/getProductQuery");
 
+const { productCategoryFields } = require("../services/productCategoryFields");
+
 const getAllProducts = async (req, res, next) => {
   const { query, page, sortby } = req.body;
   const errors = validationResult(req);
@@ -29,7 +31,7 @@ const getAllProducts = async (req, res, next) => {
   const currentPage = Number(page) || 1;
   try {
     let products = [];
-    const filterQuery = await getProductQuery(query, sortby);
+    const filterQuery = await getProductQuery(query, sortby, req.body);
 
     products = await prisma.product.findMany({
       ...filterQuery,
@@ -59,7 +61,7 @@ const getProductsCount = async (req, res, next) => {
   }
 
   try {
-    const filterQuery = await getProductQuery(query);
+    const filterQuery = await getProductQuery(query, undefined, req.body);
     const count = await prisma.product.count(
       filterQuery.where ? { where: filterQuery.where } : undefined
     );
@@ -110,6 +112,7 @@ const createProduct = async (req, res, next) => {
   const window = new JSDOM("").window;
   const DOMPurify = createDOMPurify(window);
   const clean = DOMPurify.sanitize(description);
+  const categoryFields = await productCategoryFields(req.body);
   let publicId;
   try {
     const resp = await cloudinaryImageUploader(image_url);
@@ -120,6 +123,7 @@ const createProduct = async (req, res, next) => {
         description: clean,
         price,
         image_url: resp,
+        ...categoryFields,
       },
     });
     return res.status(StatusCodes.CREATED).send({ message: "Product created" });

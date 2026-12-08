@@ -12,6 +12,8 @@ const {
 } = require("../services/cloudinary");
 const { getProductQuery } = require("../services/getProductQuery");
 
+const { productCategoryFields } = require("../services/productCategoryFields");
+
 const window = new JSDOM("").window;
 const DOMPurify = createDOMPurify(window);
 
@@ -27,6 +29,7 @@ const createProduct = async (req, res, next) => {
   const { name, description, price, image_url } = req.body;
   const cleanDescription = DOMPurify.sanitize(description);
 
+  const categoryFields = await productCategoryFields(req.body);
   let imagePublicIdOrUrl = image_url;
   // If image_url starts with data: or http/https, try uploading to Cloudinary if configured
   if (image_url && (image_url.startsWith("data:") || image_url.startsWith("http"))) {
@@ -46,6 +49,7 @@ const createProduct = async (req, res, next) => {
       description: cleanDescription,
       price: parseFloat(price),
       image_url: imagePublicIdOrUrl,
+      ...categoryFields,
     },
   });
 
@@ -121,7 +125,7 @@ const updateProduct = async (req, res, next) => {
     throw new NotFoundError(`Product with id ${productId} not found`);
   }
 
-  const updateData = {};
+  const updateData = await productCategoryFields(req.body, existingProduct);
 
   if (name !== undefined) updateData.name = name;
   if (description !== undefined) updateData.description = DOMPurify.sanitize(description);

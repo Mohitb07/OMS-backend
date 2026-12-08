@@ -1,7 +1,9 @@
 const { Prisma } = require("@prisma/client");
 const { processSearchQuery } = require("./aisearch");
 
-const getProductQuery = async (userQuery, sortby) => {
+const BadRequestError = require("../errors/BadRequestError");
+
+const getProductQuery = async (userQuery, sortby, { categorySlug, brandIds } = {}) => {
   const query = {};
 
   if (userQuery && typeof userQuery === "string" && userQuery.trim() !== "") {
@@ -57,6 +59,19 @@ const getProductQuery = async (userQuery, sortby) => {
     query.orderBy = { createdAt: Prisma.SortOrder.asc };
   }
 
+  if (categorySlug !== undefined) {
+    if (typeof categorySlug !== "string" || !categorySlug.trim()) {
+      throw new BadRequestError("Invalid category slug");
+    }
+    query.where = { ...query.where, categorySlug };
+  }
+  if (brandIds !== undefined) {
+    if (!categorySlug || !Array.isArray(brandIds) ||
+        brandIds.some(id => typeof id !== "string" || !id.trim())) {
+      throw new BadRequestError("Provide a categorySlug and an array of brand IDs");
+    }
+    if (brandIds.length) query.where.brandId = { in: brandIds };
+  }
   return query;
 };
 

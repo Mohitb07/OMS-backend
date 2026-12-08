@@ -46,6 +46,9 @@ app.use(cookieParser());
 
 app.use("/auth", authRoutes);
 app.use("/admin/auth", adminAuthRoutes);
+const categories = require("./routes/categoryRoutes");
+app.use("/categories", categories.storefront);
+app.use("/admin/categories", categories.admin);
 app.use("/admin", adminProductRoutes);
 app.use("/admin", adminUserRoutes);
 app.use(userRoutes);
