@@ -79,8 +79,8 @@ async function rotateRefreshSession(req, res, session, customer, now, status) {
   // Atomically revoke the current session and create the new rotated session.
   // Without a transaction, a crash between these two ops would permanently
   // log the user out (old token revoked, new token never issued).
-  await prisma.$transaction(async (tx) => {
-    await tx.customerSession.updateMany({
+  const rotated = await prisma.$transaction(async (tx) => {
+    const claim = await tx.customerSession.updateMany({
       where: {
         session_id: session.session_id,
         revoked: false,
@@ -90,6 +90,8 @@ async function rotateRefreshSession(req, res, session, customer, now, status) {
         lastUsedAt: now,
       },
     });
+
+    if (claim.count === 0) return false;
 
     await tx.customerSession.create({
       data: {
@@ -102,8 +104,10 @@ async function rotateRefreshSession(req, res, session, customer, now, status) {
         lastUsedAt: now,
       },
     });
+    return true;
   });
 
+  if (!rotated) return null;
   setRefreshTokenCookie(res, newRefreshTokenValue);
 
   return sendRefreshAccessToken(res, customer, status);
@@ -282,110 +286,33 @@ const refreshToken = async (req, res, next) => {
         .json({ message: "Refresh token expired" });
     }
 
-    // A tiny same-client grace window prevents normal concurrent refreshes
-    // from revoking the whole session family.
-    if (session.revoked) {
-      if (isSameRefreshClient(req, session) && isRecentRefreshUse(session, now)) {
-        return rotateRefreshSession(
-          req,
-          res,
-          session,
-          session.customer,
-          now,
-          StatusCodes.OK,
-        );
-      }
-
-      if (session.family_id) {
-        await prisma.customerSession.updateMany({
-          where: {
-            family_id: session.family_id,
-            revoked: false,
-          },
-          data: {
-            revoked: true,
-          },
-        });
-      }
-
-      clearRefreshTokenCookie(res);
-      return res
-        .status(StatusCodes.UNAUTHORIZED)
-        .json({ message: "Refresh token reused / revoked" });
+    if (!session.revoked) {
+      const response = await rotateRefreshSession(req, res, session, session.customer, now);
+      if (response) return response;
     }
 
-    // Note: rotateRefreshSession now handles the atomic revoke+create internally.
-    // The pre-claim updateMany below is kept as a "first writer wins" optimistic
-    // lock to detect concurrent refresh races before calling rotate.
-    const claim = await prisma.customerSession.updateMany({
-      where: {
-        session_id: session.session_id,
-        revoked: false,
-      },
-      data: {
-        revoked: true,
-        lastUsedAt: now,
-      },
+    const currentSession = await prisma.customerSession.findUnique({
+      where: { session_id: session.session_id },
     });
-
-    if (claim.count === 0) {
-      const claimedSession = await prisma.customerSession.findUnique({
-        where: {
-          session_id: session.session_id,
-        },
-        include: {
-          customer: true,
-        },
+    if (currentSession && isSameRefreshClient(req, currentSession) &&
+        isRecentRefreshUse(currentSession, new Date())) {
+      // The winning request owns the cookie update.
+      return res.status(StatusCodes.CONFLICT).json({
+        message: "Refresh already handled by another request",
       });
-
-      if (
-        claimedSession &&
-        isSameRefreshClient(req, claimedSession) &&
-        isRecentRefreshUse(claimedSession, now)
-      ) {
-        return rotateRefreshSession(
-          req,
-          res,
-          claimedSession,
-          claimedSession.customer,
-          now,
-          StatusCodes.OK,
-        );
-      }
-
-      console.log(
-        "Refresh token race detected - session already rotated:",
-        session.session_id,
-      );
-
-      if (session.family_id) {
-        await prisma.customerSession.updateMany({
-          where: {
-            family_id: session.family_id,
-            revoked: false,
-          },
-          data: {
-            revoked: true,
-          },
-        });
-      }
-
-      clearRefreshTokenCookie(res);
-      return res
-        .status(StatusCodes.UNAUTHORIZED)
-        .json({ message: "Refresh token reused / revoked" });
     }
 
-    const customer = session.customer;
+    if (session.family_id) {
+      await prisma.customerSession.updateMany({
+        where: { family_id: session.family_id },
+        data: { revoked: true, lastUsedAt: null },
+      });
+    }
 
-    return rotateRefreshSession(
-      req,
-      res,
-      session,
-      customer,
-      now,
-      StatusCodes.CREATED,
-    );
+    clearRefreshTokenCookie(res);
+    return res.status(StatusCodes.UNAUTHORIZED).json({
+      message: "Refresh token reused / revoked",
+    });
   } catch (error) {
     console.log("refresh token error", error);
     next(error);
@@ -399,11 +326,18 @@ const logout = async (req, res, next) => {
     if (refreshTokenValue) {
       const refreshTokenHash = hashRefreshToken(refreshTokenValue);
 
+      const session = await prisma.customerSession.findUnique({
+        where: { refresh_token_hash: refreshTokenHash },
+        select: { family_id: true },
+      });
+
       await prisma.customerSession.updateMany({
-        where: { refresh_token_hash: refreshTokenHash, revoked: false },
+        where: session?.family_id
+          ? { family_id: session.family_id }
+          : { refresh_token_hash: refreshTokenHash },
         data: {
           revoked: true,
-          lastUsedAt: new Date(),
+          lastUsedAt: null,
         },
       });
     }
@@ -429,10 +363,10 @@ const logoutAll = async (req, res, next) => {
     }
 
     await prisma.customerSession.updateMany({
-      where: { customer_id: userId, revoked: false },
+      where: { customer_id: userId },
       data: {
         revoked: true,
-        lastUsedAt: new Date(),
+        lastUsedAt: null,
       },
     });
 
