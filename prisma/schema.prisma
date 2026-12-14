@@ -39,6 +39,7 @@ model Cart {
 }
 
 model Customer {
+  wishlists Wishlist[]
   customer_id               String            @id @default(cuid())
   username                  String            @db.VarChar(255)
   email                     String            @unique(map: "email") @db.VarChar(255)
@@ -154,6 +155,7 @@ model CategoryBrand {
 }
 
 model Product {
+  wishlistItems WishlistItem[]
   categorySlug String? @db.VarChar(80)
   brandId      String?
   category     Category? @relation(fields: [categorySlug], references: [slug], onDelete: Restrict, onUpdate: Restrict)
@@ -215,3 +217,29 @@ enum admin_role {
   SUPERADMIN
 }
 
+
+model Wishlist {
+  wishlist_id String @id @default(cuid())
+  customer_id String
+  name String @db.VarChar(100)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  customer Customer @relation(fields: [customer_id], references: [customer_id], onDelete: Cascade)
+  items WishlistItem[]
+
+  @@unique([customer_id, name])
+  @@map("wishlist")
+}
+
+model WishlistItem {
+  wishlist_id String
+  product_id String
+  addedAt DateTime @default(now())
+  wishlist Wishlist @relation(fields: [wishlist_id], references: [wishlist_id], onDelete: Cascade)
+  product Product @relation(fields: [product_id], references: [product_id], onDelete: Cascade)
+
+  @@id([wishlist_id, product_id])
+  @@index([product_id])
+  @@index([wishlist_id, addedAt, product_id])
+  @@map("wishlistitem")
+}
