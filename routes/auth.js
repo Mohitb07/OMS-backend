@@ -53,11 +53,14 @@ router.post(
   "/login",
   [
     body("email")
+      .trim()
       .notEmpty()
       .withMessage("Email is required")
-      .if(body("email").trim().notEmpty())
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
     body("password").notEmpty().withMessage("Password is required"),
   ],
   authController.login
@@ -69,11 +72,14 @@ router.post(
   [
     body("username").notEmpty().withMessage("Username is required"),
     body("email")
+      .trim()
       .notEmpty()
       .withMessage("Email is required")
-      .if(body("email").trim().notEmpty())
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
     body("password")
       .notEmpty()
       .withMessage("Password is required")
@@ -96,10 +102,14 @@ router.post(
   verifyOtpLimiter,
   [
     body("email")
+      .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
     body("otp")
       .notEmpty()
       .withMessage("OTP is required")
@@ -117,10 +127,14 @@ router.post(
   resendOtpLimiter,
   [
     body("email")
+      .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
   ],
   authController.resendOtp
 );

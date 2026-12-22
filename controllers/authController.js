@@ -215,7 +215,11 @@ const register = async (req, res, next) => {
         },
       });
     } catch (error) {
-      if (error instanceof PrismaClientKnownRequestError && error.meta?.target === "email") {
+      const target = error.meta?.target;
+      const isDuplicateEmail =
+        error.code === "P2002" &&
+        (Array.isArray(target) ? target.includes("email") : target === "email");
+      if (error instanceof PrismaClientKnownRequestError && isDuplicateEmail) {
         throw new ValidationError("Email already exists", [
           { message: "Email already exists", property: "email" },
         ]);

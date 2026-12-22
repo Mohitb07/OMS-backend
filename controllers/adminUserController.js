@@ -15,8 +15,8 @@ const getAllUsers = async (req, res, next) => {
   const where = searchTerm
     ? {
         OR: [
-          { username: { contains: searchTerm } },
-          { email: { contains: searchTerm } },
+          { username: { contains: searchTerm, mode: "insensitive" } },
+          { email: { contains: searchTerm, mode: "insensitive" } },
         ],
       }
     : undefined;
