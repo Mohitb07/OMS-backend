@@ -22,8 +22,8 @@ const getProductQuery = async (userQuery, sortby, { categorySlug, brandIds } = {
 
       if (searchTerm) {
         const textFilter = [
-          { name: { contains: searchTerm } },
-          { description: { contains: searchTerm } },
+          { name: { contains: searchTerm, mode: "insensitive" } },
+          { description: { contains: searchTerm, mode: "insensitive" } },
         ];
 
         if (hasPriceFilter) {

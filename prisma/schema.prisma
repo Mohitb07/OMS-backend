@@ -1,12 +1,10 @@
 generator client {
-  provider        = "prisma-client-js"
-  previewFeatures = ["fullTextSearch", "fullTextIndex"]
+  provider = "prisma-client-js"
 }
 
 datasource db {
-  provider     = "mysql"
-  url          = env("MYSQL_URL")
-  relationMode = "foreignKeys"
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
 
 model CartItem {
@@ -17,11 +15,11 @@ model CartItem {
   product_id   String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
-  cart         Cart     @relation(fields: [cart_id], references: [cart_id], onDelete: NoAction, onUpdate: NoAction, map: "CartItem_ibfk_1")
-  product      Product  @relation(fields: [product_id], references: [product_id], onDelete: NoAction, onUpdate: NoAction, map: "CartItem_ibfk_2")
+  cart         Cart     @relation(fields: [cart_id], references: [cart_id], onDelete: NoAction, onUpdate: NoAction)
+  product      Product  @relation(fields: [product_id], references: [product_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([cart_id], map: "cart_id")
-  @@index([product_id], map: "product_id")
+  @@index([cart_id])
+  @@index([product_id])
   @@map("cartitem")
 }
 
@@ -32,17 +30,17 @@ model Cart {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
   cart_items  CartItem[]
-  customer    Customer     @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction, map: "Cart_ibfk_1")
+  customer    Customer     @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([customer_id], map: "customer_id")
+  @@index([customer_id])
   @@map("cart")
 }
 
 model Customer {
-  wishlists Wishlist[]
+  wishlists                 Wishlist[]
   customer_id               String            @id @default(cuid())
   username                  String            @db.VarChar(255)
-  email                     String            @unique(map: "email") @db.VarChar(255)
+  email                     String            @unique @db.VarChar(255)
   password                  String            @db.VarChar(255)
   avatar                    String            @default("") @db.VarChar(1000)
   isVerified                Boolean           @default(false)
@@ -59,11 +57,10 @@ model Customer {
   @@map("customer")
 }
 
-
 model CustomerSession {
   session_id         String    @id @default(cuid())
   customer_id        String
-  refresh_token_hash String    @unique(map: "refresh_token_hash_unique") @db.VarChar(255)
+  refresh_token_hash String    @unique @db.VarChar(255)
   family_id          String?   @db.VarChar(255)
   user_agent         String?   @db.VarChar(1000)
   ip_address_hash    String?   @db.VarChar(255)
@@ -72,10 +69,10 @@ model CustomerSession {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
   lastUsedAt         DateTime?
-  customer           Customer  @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction, map: "CustomerSession_ibfk_1")
+  customer           Customer  @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([customer_id], map: "customer_id")
-  @@index([family_id], map: "family_id")
+  @@index([customer_id])
+  @@index([family_id])
   @@map("customersession")
 }
 
@@ -93,10 +90,10 @@ model CustomerAddress {
   customer_id String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
-  customer    Customer @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction, map: "CustomerAddress_ibfk_1")
+  customer    Customer @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction)
   orders      Order[]
 
-  @@index([customer_id], map: "customer_id")
+  @@index([customer_id])
   @@map("customeraddress")
 }
 
@@ -108,11 +105,11 @@ model OrderItem {
   product_id    String
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
-  order         Order    @relation(fields: [order_id], references: [order_id], onDelete: NoAction, onUpdate: NoAction, map: "OrderItem_ibfk_1")
-  product       Product  @relation(fields: [product_id], references: [product_id], onDelete: NoAction, onUpdate: NoAction, map: "OrderItem_ibfk_2")
+  order         Order    @relation(fields: [order_id], references: [order_id], onDelete: NoAction, onUpdate: NoAction)
+  product       Product  @relation(fields: [product_id], references: [product_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([order_id], map: "order_id")
-  @@index([product_id], map: "product_id")
+  @@index([order_id])
+  @@index([product_id])
   @@map("orderitem")
 }
 
@@ -126,29 +123,31 @@ model Order {
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   order_items    OrderItem[]
-  customer       Customer        @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction, map: "Order_ibfk_1")
-  address        CustomerAddress @relation(fields: [address_id], references: [address_id], onDelete: NoAction, onUpdate: NoAction, map: "Order_ibfk_2")
+  customer       Customer        @relation(fields: [customer_id], references: [customer_id], onDelete: NoAction, onUpdate: NoAction)
+  address        CustomerAddress @relation(fields: [address_id], references: [address_id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@index([customer_id], map: "customer_id")
-  @@index([address_id], map: "address_id")
+  @@index([customer_id])
+  @@index([address_id])
   @@map("order")
 }
 
 model Category {
-  slug     String @id @db.VarChar(80)
-  name     String @unique @db.VarChar(100)
-  image_url String? @db.VarChar(2048)
-  products Product[]
-  brands   CategoryBrand[]
+  slug      String          @id @db.VarChar(80)
+  name      String          @unique @db.VarChar(100)
+  image_url String?         @db.VarChar(2048)
+  products  Product[]
+  brands    CategoryBrand[]
+
   @@map("category")
 }
 
 model CategoryBrand {
-  id           String @id @default(cuid())
-  categorySlug String @db.VarChar(80)
-  name         String @db.VarChar(100)
-  category     Category @relation(fields: [categorySlug], references: [slug], onDelete: Restrict, onUpdate: Restrict)
+  id           String    @id @default(cuid())
+  categorySlug String    @db.VarChar(80)
+  name         String    @db.VarChar(100)
+  category     Category  @relation(fields: [categorySlug], references: [slug], onDelete: Restrict, onUpdate: Restrict)
   products     Product[]
+
   @@unique([categorySlug, name])
   @@unique([categorySlug, id])
   @@map("categorybrand")
@@ -156,23 +155,21 @@ model CategoryBrand {
 
 model Product {
   wishlistItems WishlistItem[]
-  categorySlug String? @db.VarChar(80)
-  brandId      String?
-  category     Category? @relation(fields: [categorySlug], references: [slug], onDelete: Restrict, onUpdate: Restrict)
-  brand        CategoryBrand? @relation(fields: [categorySlug, brandId], references: [categorySlug, id], onDelete: Restrict, onUpdate: Restrict)
-  @@index([categorySlug, brandId])
-  product_id  String      @id @default(cuid())
-  name        String      @db.VarChar(255)
-  description String      @db.VarChar(10000)
-  price       Decimal     @db.Decimal(10, 2)
-  image_url   String      @db.VarChar(255)
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  cart_items  CartItem[]
-  order_items OrderItem[]
+  categorySlug  String?        @db.VarChar(80)
+  brandId       String?
+  category      Category?      @relation(fields: [categorySlug], references: [slug], onDelete: Restrict, onUpdate: Restrict)
+  brand         CategoryBrand? @relation(fields: [categorySlug, brandId], references: [categorySlug, id], onDelete: Restrict, onUpdate: Restrict)
+  product_id    String         @id @default(cuid())
+  name          String         @db.VarChar(255)
+  description   String         @db.VarChar(10000)
+  price         Decimal        @db.Decimal(10, 2)
+  image_url     String         @db.VarChar(255)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  cart_items    CartItem[]
+  order_items   OrderItem[]
 
-  @@fulltext([name])
-  @@fulltext([name, description])
+  @@index([categorySlug, brandId])
   @@map("product")
 }
 
@@ -197,7 +194,7 @@ enum payment_method {
 model Admin {
   admin_id               String     @id @default(cuid())
   username               String     @db.VarChar(255)
-  email                  String     @unique(map: "admin_email") @db.VarChar(255)
+  email                  String     @unique @db.VarChar(255)
   password               String     @db.VarChar(255)
   role                   admin_role @default(ADMIN)
   isVerified             Boolean    @default(false)
@@ -217,15 +214,14 @@ enum admin_role {
   SUPERADMIN
 }
 
-
 model Wishlist {
-  wishlist_id String @id @default(cuid())
+  wishlist_id String         @id @default(cuid())
   customer_id String
-  name String @db.VarChar(100)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  customer Customer @relation(fields: [customer_id], references: [customer_id], onDelete: Cascade)
-  items WishlistItem[]
+  name        String         @db.VarChar(100)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  customer    Customer       @relation(fields: [customer_id], references: [customer_id], onDelete: Cascade)
+  items       WishlistItem[]
 
   @@unique([customer_id, name])
   @@map("wishlist")
@@ -233,10 +229,10 @@ model Wishlist {
 
 model WishlistItem {
   wishlist_id String
-  product_id String
-  addedAt DateTime @default(now())
-  wishlist Wishlist @relation(fields: [wishlist_id], references: [wishlist_id], onDelete: Cascade)
-  product Product @relation(fields: [product_id], references: [product_id], onDelete: Cascade)
+  product_id  String
+  addedAt     DateTime @default(now())
+  wishlist    Wishlist @relation(fields: [wishlist_id], references: [wishlist_id], onDelete: Cascade)
+  product     Product  @relation(fields: [product_id], references: [product_id], onDelete: Cascade)
 
   @@id([wishlist_id, product_id])
   @@index([product_id])

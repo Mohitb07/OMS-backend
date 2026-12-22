@@ -26,8 +26,11 @@ router.post(
       .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
     body("password")
       .notEmpty()
       .withMessage("Password is required")
@@ -50,8 +53,11 @@ router.post(
       .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
   ],
   adminAuthController.verifyEmail
 );
@@ -65,8 +71,11 @@ router.post(
       .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
   ],
   adminAuthController.resendVerificationEmail
 );
@@ -79,8 +88,11 @@ router.post(
       .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
     body("password").notEmpty().withMessage("Password is required"),
   ],
   adminAuthController.login
@@ -95,8 +107,11 @@ router.post(
       .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
   ],
   adminAuthController.forgotPassword
 );
@@ -110,8 +125,11 @@ router.post(
       .trim()
       .notEmpty()
       .withMessage("Email is required")
+      .bail()
       .isEmail()
-      .withMessage("Invalid email address"),
+      .withMessage("Invalid email address")
+      .bail()
+      .toLowerCase(),
     body("password")
       .notEmpty()
       .withMessage("Password is required")

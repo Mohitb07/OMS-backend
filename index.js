@@ -76,9 +76,9 @@ app.listen(PORT, async () => {
   console.log(`Server is running on port ${PORT}`);
   try {
     await prisma.$connect();
-    console.log("Connected to MySQL database.");
+    console.log("Connected to PostgreSQL database.");
   } catch (error) {
-    console.error("Error connecting to MySQL database: ", error);
+    console.error("Error connecting to PostgreSQL database: ", error);
   }
 });
 
