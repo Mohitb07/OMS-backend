@@ -8,8 +8,6 @@ const router = new express.Router();
 
 router.get("/cart", auth, cartController.getCart);
 
-router.get("/cart_items_count", auth, cartController.getCartItemsCount);
-
 router.post(
   "/carts",
   [body("product_id").notEmpty().withMessage("Product ID is required")],
@@ -20,7 +18,7 @@ router.post(
 router.patch(
   "/carts",
   [
-    body("quantity").notEmpty().withMessage("Quantity is required"),
+    body("quantity").isInt({ min: 0, max: 4 }).withMessage("Quantity must be an integer from 0 to 4"),
     body("product_id").notEmpty().withMessage("Product ID is required"),
     body("cart_id").notEmpty().withMessage("Cart ID is required"),
   ],

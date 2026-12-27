@@ -32,6 +32,8 @@ router.get("/order_count", auth, orderController.getOrdersCount);
 router.post(
   "/initiate_payment",
   [
+    body("checkout_key").isUUID().withMessage("A valid checkout key is required"),
+    body("cart_version").isInt({ min: 0, max: 2147483647 }).withMessage("A valid cart version is required"),
     body("cart_id")
       .notEmpty()
       .withMessage("Cart ID is required")
@@ -70,6 +72,8 @@ router.post(
 router.post(
   "/cash_transaction",
   [
+    body("checkout_key").isUUID().withMessage("A valid checkout key is required"),
+    body("cart_version").isInt({ min: 0, max: 2147483647 }).withMessage("A valid cart version is required"),
     body("cart_id")
       .notEmpty()
       .withMessage("Cart ID is required")

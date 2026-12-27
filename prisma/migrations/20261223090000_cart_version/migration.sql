@@ -1,0 +1,1 @@
+ALTER TABLE "customer" ADD COLUMN "cart_version" INTEGER NOT NULL DEFAULT 0;

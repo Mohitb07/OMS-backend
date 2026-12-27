@@ -11,6 +11,7 @@ const BadRequestError = require("../errors/BadRequestError");
 const {
   sendAdminPasswordResetEmail,
   sendAdminVerificationEmail,
+  sendAdminRequestEmail,
 } = require("../services/emailService");
 
 const register = async (req, res, next) => {
@@ -22,7 +23,7 @@ const register = async (req, res, next) => {
     throw new ValidationError("Incorrect data", result.array());
   }
 
-  const { username, email, password, role } = req.body;
+  const { username, email, password } = req.body;
 
   const existingAdmin = await prisma.admin.findUnique({
     where: { email },
@@ -33,7 +34,6 @@ const register = async (req, res, next) => {
   }
 
   const hashedPassword = await bcrypt.hash(password, 10);
-  const adminRole = role === "SUPERADMIN" ? "SUPERADMIN" : "ADMIN";
 
   // Generate verification token (24-hour expiration)
   const rawToken = crypto.randomBytes(32).toString("hex");
@@ -45,7 +45,8 @@ const register = async (req, res, next) => {
       username,
       email,
       password: hashedPassword,
-      role: adminRole,
+      role: "ADMIN",
+      approval_status: "PENDING",
       isVerified: false,
       verificationToken: hashedToken,
       verificationExpires: expiresAt,
@@ -69,14 +70,34 @@ const register = async (req, res, next) => {
     console.error("[adminAuth] Failed to send verification email on register:", emailErr);
   }
 
+  // Notify approved owners when the request is submitted, independently of email verification.
+  try {
+    const owners = await prisma.admin.findMany({
+      where: { role: "SUPERADMIN", approval_status: "APPROVED", isVerified: true },
+      select: { email: true },
+    });
+    const results = await Promise.all(owners.map(owner => sendAdminRequestEmail({
+      toEmail: owner.email,
+      applicantName: admin.username,
+      applicantEmail: admin.email,
+      reviewUrl: `${clientUrl}/admin/approvals`,
+    })));
+    if (!owners.length || results.some(result => !result.success)) {
+      console.warn("[adminAuth] Admin request saved, but not all owner notifications were delivered");
+    }
+  } catch (error) {
+    console.error("[adminAuth] Admin request notification failed:", error.code || error.name);
+  }
+
   return res.status(StatusCodes.CREATED).json({
-    message: "Registration successful! Please check your email to verify and activate your account.",
+    message: "Request submitted. Verify your email, then wait for SUPERADMIN approval.",
     admin: {
       id: admin.admin_id,
       username: admin.username,
       email: admin.email,
       role: admin.role,
       isVerified: admin.isVerified,
+      approval_status: admin.approval_status,
     },
   });
 };
@@ -118,7 +139,7 @@ const verifyEmail = async (req, res, next) => {
   });
 
   return res.status(StatusCodes.OK).json({
-    message: "Email verified successfully! Your account is now active. You can log in.",
+    message: "Email verified successfully. Admin access requires approval.",
   });
 };
 
@@ -217,6 +238,11 @@ const login = async (req, res, next) => {
       "Please verify your email before logging in. Check your inbox for the activation link or request a new one."
     );
   }
+  if (admin.approval_status !== "APPROVED") {
+    throw new ForbiddenError(admin.approval_status === "PENDING"
+      ? "Your admin request is awaiting approval."
+      : "Your admin access has not been approved or has been suspended.");
+  }
 
   const token = jwt.sign(
     {
@@ -224,6 +250,7 @@ const login = async (req, res, next) => {
       email: admin.email,
       username: admin.username,
       role: admin.role,
+      approval_status: admin.approval_status,
       type: "admin",
     },
     process.env.JWT_SECRET,
@@ -238,6 +265,7 @@ const login = async (req, res, next) => {
       username: admin.username,
       email: admin.email,
       role: admin.role,
+      approval_status: admin.approval_status,
     },
   });
 };
@@ -251,6 +279,7 @@ const getProfile = async (req, res, next) => {
       email: true,
       role: true,
       isVerified: true,
+      approval_status: true,
       createdAt: true,
       updatedAt: true,
     },

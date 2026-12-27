@@ -1,238 +1,129 @@
 const { StatusCodes } = require("http-status-codes");
 const prisma = require("../prismaClient");
 const NotFoundError = require("../errors/NotFoundError");
+const BadRequestError = require("../errors/BadRequestError");
+const PaymentPendingError = require("../errors/PaymentPendingError");
 const ValidationError = require("../errors/ValidationError");
 const { validationResult } = require("express-validator");
-const { products } = prisma;
+const { lockCustomerCart, bumpCartVersion, readCartSnapshot, pendingPayment } = require("../services/cartService");
+
+function validate(req) {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    throw new ValidationError("Incorrect data", errors.formatWith(({ msg, param }) => ({
+      message: msg, property: param,
+    })).array());
+  }
+}
+
+async function mutateCart(customerId, mutate) {
+  return prisma.$transaction(async tx => {
+    await lockCustomerCart(tx, customerId);
+    if (await tx.order.findFirst({ where: pendingPayment(customerId), select: { order_id: true } })) {
+      throw new PaymentPendingError();
+    }
+    await mutate(tx);
+    await bumpCartVersion(tx, customerId);
+    return readCartSnapshot(tx, customerId);
+  }, { isolationLevel: "ReadCommitted" });
+}
+
+function sendCart(res, status, cart) {
+  res.set("Cache-Control", "private, no-store");
+  return res.status(status).json(cart);
+}
 
 const getCart = async (req, res, next) => {
-  const { id } = req.user;
-  console.log("USER ID IN CART CONTROLLER", id);
   try {
-    const userCart = await prisma.cart.findFirst({
-      where: {
-        customer_id: id,
-        status: "active",
-      },
-      include: {
-        cart_items: {
-          include: {
-            product: true,
-          },
-        },
-      },
-    });
-    const cart = userCart;
-    console.log("USER CART 🤣🤣🤣🤣", cart);
-    return res.status(StatusCodes.OK).send(cart || {});
-  } catch (error) {
-    next(error);
-  }
-};
-
-const getCartItemsCount = async (req, res, next) => {
-  const { id } = req.user;
-
-  try {
-    // FIND BETTER WAY
-    const count = await prisma.cartItem.count({
-      where: {
-        cart: {
-          customer_id: id,
-        },
-      },
-    });
-    return res.status(StatusCodes.OK).send(count.toString());
+    // Prisma can use multiple SQL statements for nested relations.
+    const cart = await prisma.$transaction(
+      tx => readCartSnapshot(tx, req.user.id),
+      { isolationLevel: "RepeatableRead" },
+    );
+    return sendCart(res, StatusCodes.OK, cart);
   } catch (error) {
     next(error);
   }
 };
 
 const addToCart = async (req, res, next) => {
-  const { id } = req.user;
-  const { product_id } = req.body;
-
-  const errors = validationResult(req);
-
-  if (!errors.isEmpty()) {
-    const result = errors.formatWith(({ msg, param }) => {
-      return { message: msg, property: param };
-    });
-    throw new ValidationError("Missing required fields", result.array());
-  }
-
   try {
-    // Validate user and product exist before starting the transaction
-    const user = await prisma.customer.findUnique({
-      where: { customer_id: id },
-    });
-    if (!user) {
-      throw new NotFoundError("User does not exist");
-    }
-    const product = await prisma.product.findUnique({
-      where: { product_id },
-    });
-    if (!product) {
-      throw new NotFoundError(`Product with id ${product_id} not found`);
-    }
+    validate(req);
+    const customer_id = req.user.id;
+    const { product_id } = req.body;
+    const snapshot = await mutateCart(customer_id, async tx => {
+      const product = await tx.product.findUnique({ where: { product_id } });
+      if (!product) throw new NotFoundError("Product not found");
 
-    // Wrap cart find/create + cartItem upsert in a single transaction.
-    // Without this, two concurrent "add to cart" requests from the same user
-    // could both see no active cart and both try to create one — violating
-    // the @unique constraint on Cart.customer_id and causing a 500 error.
-    const cartItem = await prisma.$transaction(async (tx) => {
-      // Find or create the active cart
-      let cart = await tx.cart.findFirst({
-        where: { customer_id: id, status: "active" },
-      });
-
+      let cart = await tx.cart.findUnique({ where: { customer_id } });
       if (!cart) {
-        cart = await tx.cart.create({
-          data: { customer_id: id, status: "active" },
-        });
+        cart = await tx.cart.create({ data: { customer_id, status: "active" } });
       }
+      if (cart.status !== "active") throw new BadRequestError("Cart is unavailable");
 
-      // Upsert the cart item — increment if already present, create if new
-      const existingItem = await tx.cartItem.findFirst({
-        where: { cart_id: cart.cart_id, product_id },
-      });
-
-      if (!existingItem) {
-        return tx.cartItem.create({
-          data: {
-            quantity: 1,
-            total_amount: product.price,
-            cart_id: cart.cart_id,
-            product_id,
-          },
-        });
+      const existing = await tx.cartItem.findFirst({ where: { cart_id: cart.cart_id, product_id } });
+      const quantity = (existing?.quantity || 0) + 1;
+      if (quantity > 4) throw new BadRequestError("You can only add up to 4 items");
+      const data = { quantity, total_amount: product.price.mul(quantity) };
+      if (existing) {
+        await tx.cartItem.update({ where: { cart_item_id: existing.cart_item_id }, data });
       } else {
-        return tx.cartItem.update({
-          where: { cart_item_id: existingItem.cart_item_id },
-          data: { quantity: existingItem.quantity + 1 },
-        });
+        await tx.cartItem.create({ data: { ...data, cart_id: cart.cart_id, product_id } });
       }
     });
-
-    return res.status(StatusCodes.CREATED).send({ cartItem });
+    return sendCart(res, StatusCodes.CREATED, snapshot);
   } catch (error) {
-    console.log("ERROR ON ADD TO CART", error);
     next(error);
   }
 };
 
+async function removeItem(tx, item) {
+  await tx.cartItem.delete({ where: { cart_item_id: item.cart_item_id } });
+}
+
 const updateCartQuantity = async (req, res, next) => {
-  const { quantity, product_id, cart_id } = req.body;
-
-  const errors = validationResult(req);
-
-  if (!errors.isEmpty()) {
-    const result = errors.formatWith(({ msg, param }) => {
-      return { message: msg, property: param };
-    });
-    throw new ValidationError("Missing required fields", result.array());
-  }
-
   try {
-    const cartItem = await prisma.cartItem.findFirst({
-      where: {
-        cart_id,
-        product_id,
-      },
-      include: {
-        product: true,
-      },
-    });
-
-    if (!cartItem) {
-      throw new NotFoundError("Cart item not found");
-    }
-
-    if (Number(quantity) === 0) {
-      // Wrap the item delete + potential cart delete in a single transaction.
-      // Without this, a crash after cartItem.delete but before cart.delete
-      // leaves an orphan Cart row. Since Cart.customer_id is @unique, the
-      // user would be permanently blocked from creating a new cart.
-      const remainingItemsCount = await prisma.cartItem.count({
-        where: { cart_id, NOT: { cart_item_id: cartItem.cart_item_id } },
+    validate(req);
+    const { quantity, product_id, cart_id } = req.body;
+    const customer_id = req.user.id;
+    const snapshot = await mutateCart(customer_id, async tx => {
+      const item = await tx.cartItem.findFirst({
+        where: { cart_id, product_id, cart: { customer_id, status: "active" } },
+        include: { product: true },
       });
-
-      await prisma.$transaction(async (tx) => {
-        await tx.cartItem.delete({
-          where: { cart_item_id: cartItem.cart_item_id },
-        });
-        if (remainingItemsCount === 0) {
-          await tx.cart.delete({ where: { cart_id } });
-        }
+      if (!item) throw new NotFoundError("Cart item not found");
+      const nextQuantity = Number(quantity);
+      if (nextQuantity === 0) return removeItem(tx, item);
+      await tx.cartItem.update({
+        where: { cart_item_id: item.cart_item_id },
+        data: {
+          quantity: nextQuantity,
+          total_amount: item.product.price.mul(nextQuantity),
+        },
       });
-
-      return res
-        .status(StatusCodes.OK)
-        .json({ message: "Cart item removed successfully" });
-    }
-
-    const updatedCartItem = await prisma.cartItem.update({
-      where: {
-        cart_item_id: cartItem.cart_item_id,
-      },
-      data: {
-        quantity: Number(quantity),
-        total_amount: Number(cartItem.product.price) * Number(quantity),
-      },
     });
-
-    return res.status(StatusCodes.OK).json(updatedCartItem);
+    return sendCart(res, StatusCodes.OK, snapshot);
   } catch (error) {
-    console.log("ERROR ON UPDATE CART QUANTITY", error);
     next(error);
   }
 };
 
 const deleteCartItem = async (req, res, next) => {
   try {
+    validate(req);
     const { cart_item_id, cart_id } = req.body;
-    const errors = validationResult(req);
-
-    if (!errors.isEmpty()) {
-      const result = errors.formatWith(({ msg, param }) => {
-        return { message: msg, property: param };
+    const customer_id = req.user.id;
+    const snapshot = await mutateCart(customer_id, async tx => {
+      const item = await tx.cartItem.findFirst({
+        where: { cart_item_id, cart_id, cart: { customer_id, status: "active" } },
       });
-      throw new ValidationError("Missing required fields", result.array());
-    }
-
-    const cartItem = await prisma.cartItem.findUnique({
-      where: { cart_item_id },
+      if (!item) throw new NotFoundError("Cart item not found");
+      await removeItem(tx, item);
     });
-    if (!cartItem) {
-      throw new NotFoundError("Cart item not found");
-    }
-
-    // Check remaining items before entering the transaction so we can make
-    // the cart-delete conditional without a nested count inside the tx.
-    const remainingItems = await prisma.cartItem.count({
-      where: { cart_id, NOT: { cart_item_id } },
-    });
-
-    // Atomically delete the item and — if it was the last one — the cart too.
-    // Without a transaction an orphan Cart row would block the user from ever
-    // creating a new cart (Cart.customer_id is @unique).
-    await prisma.$transaction(async (tx) => {
-      await tx.cartItem.delete({ where: { cart_item_id } });
-      if (remainingItems === 0) {
-        await tx.cart.delete({ where: { cart_id } });
-      }
-    });
-
-    return res.status(StatusCodes.OK).json({ message: "Cart item removed" });
+    return sendCart(res, StatusCodes.OK, snapshot);
   } catch (error) {
     next(error);
   }
 };
 
-module.exports = {
-  getCart,
-  getCartItemsCount,
-  addToCart,
-  updateCartQuantity,
-  deleteCartItem,
-};
+module.exports = { getCart, addToCart, updateCartQuantity, deleteCartItem };

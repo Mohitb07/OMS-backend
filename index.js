@@ -27,6 +27,7 @@ const corsConfig = require("./config/corsConfig");
 const errorHandler = require("./middleware/globalErrorHandler");
 
 const prisma = require("./prismaClient");
+const { startPaymentReconciliation } = require("./services/paymentReconciliationJob");
 
 const app = express();
 if (process.env.NODE_ENV === "production") {
@@ -47,6 +48,8 @@ app.use(cookieParser());
 app.use("/auth", authRoutes);
 app.use("/wishlists", require("./routes/wishlistRoutes"));
 app.use("/admin/auth", adminAuthRoutes);
+app.use("/admin/approvals", require("./routes/adminApprovalRoutes"));
+app.use("/admin/payment-reviews", require("./routes/paymentReviewRoutes"));
 const categories = require("./routes/categoryRoutes");
 app.use("/categories", categories.storefront);
 app.use("/admin/categories", categories.admin);
@@ -77,6 +80,7 @@ app.listen(PORT, async () => {
   try {
     await prisma.$connect();
     console.log("Connected to PostgreSQL database.");
+    startPaymentReconciliation();
   } catch (error) {
     console.error("Error connecting to PostgreSQL database: ", error);
   }

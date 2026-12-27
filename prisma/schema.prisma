@@ -39,6 +39,7 @@ model Cart {
 model Customer {
   wishlists                 Wishlist[]
   customer_id               String            @id @default(cuid())
+  cart_version              Int               @default(0)
   username                  String            @db.VarChar(255)
   email                     String            @unique @db.VarChar(255)
   password                  String            @db.VarChar(255)
@@ -103,6 +104,7 @@ model OrderItem {
   quantity      Int
   order_id      String
   product_id    String
+  source_cart_item_id String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   order         Order    @relation(fields: [order_id], references: [order_id], onDelete: NoAction, onUpdate: NoAction)
@@ -120,6 +122,15 @@ model Order {
   order_amount   Decimal         @db.Decimal(10, 2)
   status         order_status?
   customer_id    String
+  checkout_key String?
+  checkout_cart_id String?
+  checkout_cart_version Int?
+  payu_txnid String? @unique
+  payu_redirect_url String?
+  payment_next_check_at DateTime?
+  payment_check_attempts Int @default(0)
+  cod_review_requested_at DateTime?
+  separate_cod_order_id String?
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
   order_items    OrderItem[]
@@ -127,8 +138,21 @@ model Order {
   address        CustomerAddress @relation(fields: [address_id], references: [address_id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([customer_id])
+  @@unique([customer_id, checkout_key])
+  @@index([customer_id, checkout_cart_version])
+  @@index([payment_method, status, payment_next_check_at])
   @@index([address_id])
   @@map("order")
+}
+
+model PaymentReview {
+  order_id String @id
+  admin_id String
+  reference String @db.VarChar(150)
+  paid Boolean
+  reviewed_at DateTime @default(now())
+
+  @@map("payment_review")
 }
 
 model Category {
@@ -197,6 +221,9 @@ model Admin {
   email                  String     @unique @db.VarChar(255)
   password               String     @db.VarChar(255)
   role                   admin_role @default(ADMIN)
+  approval_status        admin_approval_status @default(PENDING)
+  reviewed_by            String?
+  reviewed_at            DateTime?
   isVerified             Boolean    @default(false)
   verificationToken      String?    @db.VarChar(255)
   verificationExpires    DateTime?
@@ -212,6 +239,13 @@ model Admin {
 enum admin_role {
   ADMIN
   SUPERADMIN
+}
+
+enum admin_approval_status {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
 }
 
 model Wishlist {

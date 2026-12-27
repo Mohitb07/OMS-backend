@@ -1,5 +1,9 @@
 const nodemailer = require("nodemailer");
 
+const shouldSendOrderEmails = () =>
+  process.env.NODE_ENV === "production" ||
+  process.env.ENABLE_DEV_ORDER_EMAILS === "true";
+
 /**
  * Creates and returns the nodemailer transporter
  */
@@ -289,11 +293,11 @@ const sendAdminVerificationEmail = async ({ toEmail, verificationUrl, adminName 
         </div>
         <div class="body">
           <h2>Welcome, ${name}!</h2>
-          <p>Thank you for registering as an administrator. To activate your account and start managing the portal, please verify your email address.</p>
-          <p>Click the button below to activate your account. This link will expire in <strong>24 hours</strong>.</p>
+          <p>Thank you for requesting administrator access. Verify your email, then wait for approval from a SUPERADMIN.</p>
+          <p>Click the button below to verify your email. This link will expire in <strong>24 hours</strong>.</p>
           
           <div class="btn-wrapper">
-            <a href="${verificationUrl}" class="btn" target="_blank">Verify & Activate Account</a>
+            <a href="${verificationUrl}" class="btn" target="_blank">Verify Email</a>
           </div>
 
           <div class="note">
@@ -350,6 +354,10 @@ const sendOrderConfirmationEmail = async ({
   paymentMethod,
   orderUrl,
 }) => {
+  if (!shouldSendOrderEmails()) {
+    console.log("Order confirmation email skipped in non-production environment");
+    return { success: true, skipped: true };
+  }
   const transporter = createTransporter();
   const fromEmail = process.env.EMAIL_FROM || `"OMS Orders" <${process.env.EMAIL_USER}>`;
   const name = customerName || "Valued Customer";
@@ -764,10 +772,34 @@ const sendCustomerOtpEmail = async ({ toEmail, otp, username }) => {
   }
 };
 
+async function sendAdminRequestEmail({ toEmail, applicantName, applicantEmail, reviewUrl }) {
+  try {
+    const info = await createTransporter().sendMail({
+      from: process.env.EMAIL_FROM || `"OMS Admin" <${process.env.EMAIL_USER}>`,
+      to: toEmail,
+      subject: "New admin access request",
+      text: [
+        "A new administrator access request has been submitted.",
+        "",
+        `Name: ${applicantName}`,
+        `Email: ${applicantEmail}`,
+        "",
+        "The applicant must verify their email before you can approve the request.",
+        `Review requests: ${reviewUrl}`,
+      ].join("\n"),
+    });
+    return { success: true, data: info };
+  } catch (error) {
+    console.error("[emailService] Admin request notification failed:", error.code || error.name);
+    return { success: false, error };
+  }
+}
+
 module.exports = {
   createTransporter,
   sendAdminPasswordResetEmail,
   sendAdminVerificationEmail,
+  sendAdminRequestEmail,
   sendOrderConfirmationEmail,
   sendCustomerOtpEmail,
 };

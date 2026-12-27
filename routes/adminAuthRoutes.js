@@ -20,6 +20,7 @@ const authEmailLimiter = rateLimit({
 // Admin registration
 router.post(
   "/register",
+  authEmailLimiter,
   [
     body("username").trim().notEmpty().withMessage("Username is required"),
     body("email")
@@ -36,10 +37,6 @@ router.post(
       .withMessage("Password is required")
       .isLength({ min: 8 })
       .withMessage("Password must be at least 8 characters"),
-    body("role")
-      .optional()
-      .isIn(["ADMIN", "SUPERADMIN"])
-      .withMessage("Role must be ADMIN or SUPERADMIN"),
   ],
   adminAuthController.register
 );
