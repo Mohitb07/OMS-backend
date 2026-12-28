@@ -193,6 +193,7 @@ model Product {
   cart_items    CartItem[]
   order_items   OrderItem[]
   embedding     ProductEmbedding?
+  reviewSummary ProductReviewSummary?
 
   @@index([categorySlug, brandId])
   @@map("product")
@@ -217,6 +218,31 @@ model ProductEmbedding {
 enum embedding_status {
   PENDING
   READY
+  FAILED
+}
+
+model ProductReviewSummary {
+  product_id   String                @id
+  search_query String?               @db.VarChar(300)
+  summary      String?               @db.VarChar(1200)
+  pros         Json?
+  cons         Json?
+  sources      Json?
+  model        String?               @db.VarChar(120)
+  status       review_summary_status @default(NOT_FOUND)
+  fetched_at   DateTime?
+  expires_at   DateTime?
+  last_error   String?               @db.VarChar(500)
+  updatedAt    DateTime              @updatedAt
+  product      Product               @relation(fields: [product_id], references: [product_id], onDelete: Cascade)
+
+  @@index([status, expires_at])
+  @@map("productreviewsummary")
+}
+
+enum review_summary_status {
+  READY
+  NOT_FOUND
   FAILED
 }
 

@@ -57,4 +57,17 @@ router.delete(
   adminProductController.deleteProduct
 );
 
+// Refresh cached web review summary (Tavily + Groq)
+router.post(
+  "/products/:productId/review-summary/refresh",
+  [
+    param("productId").isString().withMessage("Product ID must be a string"),
+    body("force")
+      .optional()
+      .isBoolean()
+      .withMessage("force must be a boolean"),
+  ],
+  adminProductController.refreshReviewSummary
+);
+
 module.exports = router;

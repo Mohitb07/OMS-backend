@@ -14,6 +14,7 @@ const { getProductQuery } = require("../services/getProductQuery");
 
 const { productCategoryFields } = require("../services/productCategoryFields");
 const { enqueueProductEmbedding } = require("../services/embeddingSyncJob");
+const { refreshProductReviewSummary } = require("../services/reviewSummaryService");
 
 const window = new JSDOM("").window;
 const DOMPurify = createDOMPurify(window);
@@ -221,10 +222,44 @@ const deleteProduct = async (req, res, next) => {
   });
 };
 
+const refreshReviewSummary = async (req, res, next) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    const result = errors.formatWith(({ msg, param }) => {
+      return { message: msg, property: param };
+    });
+    throw new ValidationError("Incorrect data", result.array());
+  }
+
+  const { productId } = req.params;
+  const force = req.body?.force === true;
+
+  try {
+    const result = await refreshProductReviewSummary(productId, { force });
+    if (result === null) {
+      throw new NotFoundError(`Product with id ${productId} not found`);
+    }
+    return res.status(StatusCodes.OK).json({
+      message: result.skipped
+        ? "Cached review summary is still fresh"
+        : "Review summary refreshed",
+      ...result,
+    });
+  } catch (error) {
+    if (error.code === "REVIEW_SUMMARY_NOT_CONFIGURED") {
+      return res.status(StatusCodes.SERVICE_UNAVAILABLE).json({
+        message: "Web review summaries are not configured on this server.",
+      });
+    }
+    next(error);
+  }
+};
+
 module.exports = {
   createProduct,
   getAllProducts,
   getProductById,
   updateProduct,
   deleteProduct,
+  refreshReviewSummary,
 };

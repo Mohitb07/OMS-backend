@@ -21,6 +21,7 @@ const {
 
 const { productCategoryFields } = require("../services/productCategoryFields");
 const { enqueueProductEmbedding } = require("../services/embeddingSyncJob");
+const { getCachedReviewSummary } = require("../services/reviewSummaryService");
 
 const getAllProducts = async (req, res, next) => {
   const { query, page, sortby, includeCount } = req.body;
@@ -236,10 +237,32 @@ const getSimilarProducts = async (req, res, next) => {
   }
 };
 
+const getProductReviewSummary = async (req, res, next) => {
+  const { productId } = req.params;
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    const result = errors.formatWith(({ msg, param }) => {
+      return { message: msg, property: param };
+    });
+    throw new ValidationError("Incorrect data", result.array());
+  }
+
+  try {
+    const data = await getCachedReviewSummary(productId);
+    if (data === null) {
+      throw new NotFoundError(`Product with id ${productId} not found`);
+    }
+    return res.status(StatusCodes.OK).json(data);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getAllProducts,
   getProduct,
   getSimilarProducts,
+  getProductReviewSummary,
   createProduct,
   createDevProduct,
   getProductsCount,

@@ -36,6 +36,12 @@ const queryValidator = body("query")
 const router = new express.Router();
 
 router.get(
+  "/products/:productId/review-summary",
+  [param("productId").isString().withMessage("Product ID must be a string")],
+  productController.getProductReviewSummary
+);
+
+router.get(
   "/products/:productId/similar",
   [
     param("productId").isString().withMessage("Product ID must be a string"),
