@@ -28,6 +28,8 @@ const errorHandler = require("./middleware/globalErrorHandler");
 
 const prisma = require("./prismaClient");
 const { startPaymentReconciliation } = require("./services/paymentReconciliationJob");
+const { startEmbeddingSyncJob } = require("./services/embeddingSyncJob");
+const { isEmbeddingEnabled } = require("./services/embeddingService");
 
 const app = express();
 if (process.env.NODE_ENV === "production") {
@@ -81,6 +83,10 @@ app.listen(PORT, async () => {
     await prisma.$connect();
     console.log("Connected to PostgreSQL database.");
     startPaymentReconciliation();
+    if (isEmbeddingEnabled()) {
+      startEmbeddingSyncJob();
+      console.log("Embedding sync job started.");
+    }
   } catch (error) {
     console.error("Error connecting to PostgreSQL database: ", error);
   }

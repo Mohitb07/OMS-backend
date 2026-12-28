@@ -3,6 +3,35 @@ const express = require("express");
 const auth = require("../middleware/auth");
 const productController = require("../controllers/productController");
 const { body, param } = require("express-validator");
+const rateLimit = require("express-rate-limit");
+const { StatusCodes } = require("http-status-codes");
+
+const MAX_SEARCH_QUERY_LENGTH = 200;
+
+// Guard local embedding inference against abusive bursts without impacting normal browsing/SSR.
+const productSearchLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (req, res) => {
+    res.status(StatusCodes.TOO_MANY_REQUESTS).json({
+      message: "Too many product search requests. Please try again shortly.",
+      errors: [
+        {
+          message: "Too many product search requests. Please try again shortly.",
+        },
+      ],
+    });
+  },
+});
+
+const queryValidator = body("query")
+  .optional()
+  .isString()
+  .withMessage("Query must be a string")
+  .isLength({ max: MAX_SEARCH_QUERY_LENGTH })
+  .withMessage(`Query must be at most ${MAX_SEARCH_QUERY_LENGTH} characters`);
 
 const router = new express.Router();
 
@@ -14,14 +43,15 @@ router.get(
 
 router.post(
   "/products-count",
-  [body("query").optional().isString().withMessage("Query must be a string")],
+  productSearchLimiter,
+  [queryValidator],
   productController.getProductsCount
 );
 
 router.post(
   "/products",
-  [
-    body("query").optional().isString().withMessage("Query must be a string"),
+  productSearchLimiter,
+  [queryValidator,
     body("page")
       .optional()
       .isString()
@@ -30,6 +60,10 @@ router.post(
       .optional()
       .isString()
       .withMessage("Sort by must be a string"),
+    body("includeCount")
+      .optional()
+      .isBoolean()
+      .withMessage("includeCount must be a boolean"),
   ],
   productController.getAllProducts
 );

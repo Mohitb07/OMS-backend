@@ -40,14 +40,36 @@ ADD prisma prisma/
 
 RUN npx prisma generate
 
+# Pre-download embedding model so container cold starts do not hit Hugging Face
+FROM base as model-cache
+
+WORKDIR /app
+
+ENV EMBEDDING_ENABLED=true \
+    EMBEDDING_MODEL=Xenova/all-MiniLM-L6-v2 \
+    EMBEDDING_DTYPE=q8 \
+    EMBEDDING_DIMENSIONS=384 \
+    EMBEDDING_CACHE_DIR=/app/.model-cache
+
+COPY --from=production-deps /app/node_modules /app/node_modules
+COPY services/embeddingService.js ./services/embeddingService.js
+
+RUN node -e "require('./services/embeddingService').warmEmbeddingModel().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); })"
+
 # Finally, build the production image with minimal footprint
 FROM base
 
 WORKDIR /app
 
+ENV MALLOC_TRIM_THRESHOLD_=100000 \
+    MALLOC_MMAP_THRESHOLD_=100000 \
+    EMBEDDING_CACHE_DIR=/app/.model-cache
+
 COPY --from=production-deps /app/node_modules /app/node_modules
 
 COPY --from=build /app/node_modules/.prisma /app/node_modules/.prisma
+
+COPY --from=model-cache /app/.model-cache /app/.model-cache
 
 ADD . .
 

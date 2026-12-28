@@ -192,9 +192,32 @@ model Product {
   updatedAt     DateTime       @updatedAt
   cart_items    CartItem[]
   order_items   OrderItem[]
+  embedding     ProductEmbedding?
 
   @@index([categorySlug, brandId])
   @@map("product")
+}
+
+model ProductEmbedding {
+  product_id    String                       @id
+  embedding     Unsupported("vector(384)")?
+  content_hash  String                       @db.VarChar(64)
+  model         String                       @db.VarChar(120)
+  status        embedding_status             @default(PENDING)
+  attempts      Int                          @default(0)
+  next_retry_at DateTime?
+  last_error    String?                      @db.VarChar(500)
+  updatedAt     DateTime                     @updatedAt
+  product       Product                      @relation(fields: [product_id], references: [product_id], onDelete: Cascade)
+
+  @@index([status, next_retry_at])
+  @@map("productembedding")
+}
+
+enum embedding_status {
+  PENDING
+  READY
+  FAILED
 }
 
 enum cart_status {

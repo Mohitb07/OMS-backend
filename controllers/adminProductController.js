@@ -13,6 +13,7 @@ const {
 const { getProductQuery } = require("../services/getProductQuery");
 
 const { productCategoryFields } = require("../services/productCategoryFields");
+const { enqueueProductEmbedding } = require("../services/embeddingSyncJob");
 
 const window = new JSDOM("").window;
 const DOMPurify = createDOMPurify(window);
@@ -52,6 +53,12 @@ const createProduct = async (req, res, next) => {
       ...categoryFields,
     },
   });
+
+  try {
+    await enqueueProductEmbedding(product);
+  } catch (embedErr) {
+    console.warn("Failed to enqueue product embedding:", embedErr.message);
+  }
 
   return res.status(StatusCodes.CREATED).json({
     message: "Product created successfully",
@@ -169,6 +176,12 @@ const updateProduct = async (req, res, next) => {
     await deleteCloudinaryImage(oldImagePublicId).catch((err) =>
       console.warn("Failed to delete previous image:", err.message)
     );
+  }
+
+  try {
+    await enqueueProductEmbedding(updatedProduct);
+  } catch (embedErr) {
+    console.warn("Failed to enqueue product embedding:", embedErr.message);
   }
 
   return res.status(StatusCodes.OK).json({
