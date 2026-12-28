@@ -2,7 +2,7 @@ const express = require("express");
 
 const auth = require("../middleware/auth");
 const productController = require("../controllers/productController");
-const { body, param } = require("express-validator");
+const { body, param, query } = require("express-validator");
 const rateLimit = require("express-rate-limit");
 const { StatusCodes } = require("http-status-codes");
 
@@ -34,6 +34,18 @@ const queryValidator = body("query")
   .withMessage(`Query must be at most ${MAX_SEARCH_QUERY_LENGTH} characters`);
 
 const router = new express.Router();
+
+router.get(
+  "/products/:productId/similar",
+  [
+    param("productId").isString().withMessage("Product ID must be a string"),
+    query("limit")
+      .optional()
+      .isInt({ min: 1, max: 12 })
+      .withMessage("Limit must be an integer between 1 and 12"),
+  ],
+  productController.getSimilarProducts
+);
 
 router.get(
   "/products/:productId",

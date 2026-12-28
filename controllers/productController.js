@@ -16,6 +16,7 @@ const { getProductQuery } = require("../services/getProductQuery");
 const {
   searchSemanticProducts,
   countSemanticProducts,
+  getSimilarProducts: fetchSimilarProducts,
 } = require("../services/semanticSearch");
 
 const { productCategoryFields } = require("../services/productCategoryFields");
@@ -212,9 +213,33 @@ const createDevProduct = async (req, res, next) => {
   });
 };
 
+const getSimilarProducts = async (req, res, next) => {
+  const { productId } = req.params;
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    const result = errors.formatWith(({ msg, param }) => {
+      return { message: msg, property: param };
+    });
+    throw new ValidationError("Incorrect data", result.array());
+  }
+
+  try {
+    const rawLimit = req.query.limit;
+    const limit = rawLimit !== undefined ? Number(rawLimit) : 6;
+    const products = await fetchSimilarProducts({ productId, limit });
+    if (products === null) {
+      throw new NotFoundError(`Product with id ${productId} not found`);
+    }
+    return res.status(StatusCodes.OK).json(products);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getAllProducts,
   getProduct,
+  getSimilarProducts,
   createProduct,
   createDevProduct,
   getProductsCount,

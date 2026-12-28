@@ -13,6 +13,7 @@ const RRF_K = 60;
 const SEMANTIC_WEIGHT = 1.0;
 const KEYWORD_WEIGHT = 1.0;
 const EXACT_NAME_BOOST = 0.02;
+const DEFAULT_SIMILAR_MAX_DISTANCE = 0.65;
 
 function validateAndParseFilters({ categorySlug, brandIds } = {}) {
   if (categorySlug !== undefined) {
@@ -327,11 +328,70 @@ async function countSemanticProducts({ userQuery, filters = {}, db = prisma }) {
   return { count: Number(rows[0]?.count ?? 0), usedSemantic: true };
 }
 
+async function getSimilarProducts({ productId, limit = 6, db = prisma }) {
+  if (!productId || typeof productId !== "string" || !productId.trim()) {
+    throw new BadRequestError("Invalid product ID");
+  }
+
+  const product = await db.product.findUnique({
+    where: { product_id: productId },
+    select: { product_id: true },
+  });
+  if (!product) {
+    return null;
+  }
+
+  if (!isEmbeddingEnabled()) {
+    return [];
+  }
+
+  const { modelId, maxDistance } = getEmbeddingConfig();
+  // Product-to-product distances sit tighter than short query-to-product distances.
+  const similarMaxDistance = Math.min(maxDistance, DEFAULT_SIMILAR_MAX_DISTANCE);
+  const safeLimit = Math.max(1, Math.min(Number(limit) || 6, 12));
+
+  try {
+    const products = await db.$queryRaw`
+      SELECT
+        p."product_id",
+        p."categorySlug",
+        p."brandId",
+        p."name",
+        p."description",
+        p."price",
+        p."image_url",
+        p."createdAt",
+        p."updatedAt"
+      FROM "productembedding" target
+      INNER JOIN "productembedding" pe
+        ON pe."model" = target."model"
+       AND pe."status" = 'READY'::"embedding_status"
+       AND pe."product_id" <> target."product_id"
+      INNER JOIN "product" p
+        ON p."product_id" = pe."product_id"
+      WHERE target."product_id" = ${productId}
+        AND target."status" = 'READY'::"embedding_status"
+        AND target."model" = ${modelId}
+        AND (pe."embedding" <=> target."embedding") <= ${similarMaxDistance}
+      ORDER BY (pe."embedding" <=> target."embedding") ASC, p."product_id" ASC
+      LIMIT ${safeLimit}
+    `;
+    return products;
+  } catch (err) {
+    console.warn(
+      "[semanticSearch] Similar products lookup failed:",
+      err.message || err.name
+    );
+    return [];
+  }
+}
+
 module.exports = {
   RRF_K,
   SEMANTIC_WEIGHT,
   KEYWORD_WEIGHT,
   EXACT_NAME_BOOST,
+  DEFAULT_SIMILAR_MAX_DISTANCE,
   escapeLikePattern,
   validateAndParseFilters,
   buildWhereClause,
@@ -340,4 +400,5 @@ module.exports = {
   prepareSemanticSearch,
   searchSemanticProducts,
   countSemanticProducts,
+  getSimilarProducts,
 };
