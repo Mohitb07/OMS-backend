@@ -10,3 +10,4 @@ data.json
 
 # Local Netlify folder
 .netlify
+.model-cache

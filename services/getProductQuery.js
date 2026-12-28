@@ -18,7 +18,9 @@ const getProductQuery = async (userQuery, sortby, { categorySlug, brandIds } = {
       if (maxP !== null && !isNaN(maxP)) priceFilter.lte = maxP;
 
       const hasPriceFilter = Object.keys(priceFilter).length > 0;
-      const searchTerm = result.productName ? result.productName.trim() : userQuery.trim();
+      const searchTerm = hasPriceFilter
+        ? (result.productName ? result.productName.trim() : "")
+        : (result.productName ? result.productName.trim() : userQuery.trim());
 
       if (searchTerm) {
         const textFilter = [

@@ -13,11 +13,17 @@ const { validationResult, query } = require("express-validator");
 const { processSearchQuery } = require("../services/aisearch");
 const { Prisma } = require("@prisma/client");
 const { getProductQuery } = require("../services/getProductQuery");
+const {
+  searchSemanticProducts,
+  countSemanticProducts,
+} = require("../services/semanticSearch");
 
 const { productCategoryFields } = require("../services/productCategoryFields");
+const { enqueueProductEmbedding } = require("../services/embeddingSyncJob");
 
 const getAllProducts = async (req, res, next) => {
-  const { query, page, sortby } = req.body;
+  const { query, page, sortby, includeCount } = req.body;
+  const wantsCount = includeCount === true;
   const errors = validationResult(req);
 
   if (!errors.isEmpty()) {
@@ -30,10 +36,45 @@ const getAllProducts = async (req, res, next) => {
   const LIMIT = 12;
   const currentPage = Number(page) || 1;
   try {
-    let products = [];
-    const filterQuery = await getProductQuery(query, sortby, req.body);
+    const filters = {
+      categorySlug: req.body.categorySlug,
+      brandIds: req.body.brandIds,
+    };
+    const semanticResult = await searchSemanticProducts({
+      userQuery: query,
+      sortby,
+      page: currentPage,
+      limit: LIMIT,
+      filters,
+      includeCount: wantsCount,
+    });
 
-    products = await prisma.product.findMany({
+    if (semanticResult) {
+      if (wantsCount) {
+        return res.status(StatusCodes.OK).json({
+          products: semanticResult.products,
+          totalCount: semanticResult.totalCount,
+        });
+      }
+      return res.status(StatusCodes.OK).json(semanticResult.products);
+    }
+
+    const filterQuery = await getProductQuery(query, sortby, req.body);
+    if (wantsCount) {
+      const [products, totalCount] = await Promise.all([
+        prisma.product.findMany({
+          ...filterQuery,
+          take: LIMIT,
+          skip: (currentPage - 1) * LIMIT,
+        }),
+        prisma.product.count(
+          filterQuery.where ? { where: filterQuery.where } : undefined
+        ),
+      ]);
+      return res.status(StatusCodes.OK).json({ products, totalCount });
+    }
+
+    const products = await prisma.product.findMany({
       ...filterQuery,
       take: LIMIT,
       skip: (currentPage - 1) * LIMIT,
@@ -61,6 +102,17 @@ const getProductsCount = async (req, res, next) => {
   }
 
   try {
+    const semanticCount = await countSemanticProducts({
+      userQuery: query,
+      filters: {
+        categorySlug: req.body.categorySlug,
+        brandIds: req.body.brandIds,
+      },
+    });
+    if (semanticCount) {
+      return res.status(StatusCodes.OK).json({ count: semanticCount.count });
+    }
+
     const filterQuery = await getProductQuery(query, undefined, req.body);
     const count = await prisma.product.count(
       filterQuery.where ? { where: filterQuery.where } : undefined
@@ -117,7 +169,7 @@ const createProduct = async (req, res, next) => {
   try {
     const resp = await cloudinaryImageUploader(image_url);
     publicId = resp;
-    await prisma.product.create({
+    const product = await prisma.product.create({
       data: {
         name,
         description: clean,
@@ -126,6 +178,11 @@ const createProduct = async (req, res, next) => {
         ...categoryFields,
       },
     });
+    try {
+      await enqueueProductEmbedding(product);
+    } catch (embedErr) {
+      console.warn("Failed to enqueue product embedding:", embedErr.message);
+    }
     return res.status(StatusCodes.CREATED).send({ message: "Product created" });
   } catch (error) {
     console.log("error", error);
